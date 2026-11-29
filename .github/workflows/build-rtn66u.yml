@@ -19,7 +19,7 @@ jobs:
             build-essential net-tools git autoconf autoconf-archive m4 bison flex g++ \
             libtool gcc binutils patch bzip2 make gettext unzip zlib1g-dev libc6 gperf \
             automake groff libncurses-dev gawk autopoint shtool autogen mtd-utils \
-            pkg-config libssl-dev cpio bc rsync ca-certificates
+            gcc-multilib lib32stdc++6 lib32z1-dev pkg-config libssl-dev cpio bc rsync ca-certificates
 
       - name: Clone FreshTomato MIPS source
         run: |
@@ -34,21 +34,30 @@ jobs:
               sed -i 's/CONFIG_VIDEO_DEV=n/CONFIG_VIDEO_DEV=m/' "$cfg"
               sed -i 's/# CONFIG_USB_VIDEO_CLASS is not set/CONFIG_USB_VIDEO_CLASS=m/' "$cfg"
               sed -i 's/CONFIG_USB_VIDEO_CLASS=n/CONFIG_USB_VIDEO_CLASS=m/' "$cfg"
+              sed -i 's/# CONFIG_USB_VIDEO_CLASS_INPUT_EVDEV is not set/CONFIG_USB_VIDEO_CLASS_INPUT_EVDEV=y/' "$cfg"
             fi
           done
+          grep -rnE "CONFIG_VIDEO_DEV=|CONFIG_USB_VIDEO_CLASS=" . 2>/dev/null | head -n 30 || true
 
-      - name: Build RT-N66U target and collect outputs
+      - name: Build r2z target (MIPS Release 2 AIO)
         run: |
-          cd src/release/src-rt
-          make help | grep -i -E "n66|64k|aio" || true
-          # Replace "n66u" below with the exact RT-N66U target from make help if needed
-          make n66u || true
+          cd src
+          for tc in $(find "$PWD" -maxdepth 4 -type d -name "bin" 2>/dev/null | grep -E "brcm|mips|toolchain"); do
+            export PATH="$tc:$PATH"
+          done
+          echo "PATH=$PATH"
+          cd release/src-rt
+          make -j"$(nproc)" r2z
+
+      - name: Collect firmware and UVC kernel modules
+        run: |
           mkdir -p /tmp/artifacts
-          find / -path /proc -prune -o -path /sys -prune -o -path /dev -prune -o \
-            \( -name "*N66U*.trx" -o -name "videodev.ko" -o -name "uvcvideo.ko" \) \
-            -exec cp -v {} /tmp/artifacts/ \; 2>/dev/null || true
+          find "$GITHUB_WORKSPACE/src" \
+            \( -name "*.trx" -o -name "videodev.ko" -o -name "uvcvideo.ko" -o -name "v4l2-*.ko" \) \
+            -exec cp -v {} /tmp/artifacts/ \;
           ls -lh /tmp/artifacts/
-          sha256sum /tmp/artifacts/* 2>/dev/null || true
+          test -n "$(ls -A /tmp/artifacts 2>/dev/null)"
+          sha256sum /tmp/artifacts/*
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
@@ -56,4 +65,4 @@ jobs:
           name: rtn66u-freshtomato-uvc
           path: /tmp/artifacts/*
           retention-days: 2
-          if-no-files-found: warn
+          if-no-files-found: error

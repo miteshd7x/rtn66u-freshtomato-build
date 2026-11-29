@@ -17,7 +17,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential net-tools git autoconf autoconf-archive m4 bison flex g++ \
-            libtool gcc binutils patch bzip2 make gettext unzip zlib1g-dev libc6 gperf \
+            libtool libltdl-dev gcc binutils patch bzip2 make gettext unzip zlib1g-dev libc6 gperf \
             automake groff libncurses-dev gawk autopoint shtool autogen mtd-utils \
             gcc-multilib lib32stdc++6 lib32z1-dev pkg-config libssl-dev cpio bc rsync ca-certificates
 

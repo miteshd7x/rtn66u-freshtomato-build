@@ -1,4 +1,4 @@
-name: Build FreshTomato RT-N66U with UVC
+name: Build FreshTomato RT-N66U (Clean r2z Baseline)
 
 on:
   workflow_dispatch:
@@ -25,36 +25,19 @@ jobs:
         run: |
           git clone --depth 1 https://github.com/FreshTomato-Project/freshtomato-mips.git src
 
-      - name: Enable videodev and uvcvideo modules in kernel configs
-        run: |
-          cd src
-          for cfg in $(find . -name "*config*" -type f 2>/dev/null | grep -E "26|3|n66|mips"); do
-            if grep -q "CONFIG_USB_SUPPORT" "$cfg" 2>/dev/null; then
-              sed -i 's/# CONFIG_VIDEO_DEV is not set/CONFIG_VIDEO_DEV=m/' "$cfg"
-              sed -i 's/CONFIG_VIDEO_DEV=n/CONFIG_VIDEO_DEV=m/' "$cfg"
-              sed -i 's/# CONFIG_USB_VIDEO_CLASS is not set/CONFIG_USB_VIDEO_CLASS=m/' "$cfg"
-              sed -i 's/CONFIG_USB_VIDEO_CLASS=n/CONFIG_USB_VIDEO_CLASS=m/' "$cfg"
-              sed -i 's/# CONFIG_USB_VIDEO_CLASS_INPUT_EVDEV is not set/CONFIG_USB_VIDEO_CLASS_INPUT_EVDEV=y/' "$cfg"
-            fi
-          done
-          grep -rnE "CONFIG_VIDEO_DEV=|CONFIG_USB_VIDEO_CLASS=" . 2>/dev/null | head -n 30 || true
-
-      - name: Build r2z target (MIPS Release 2 AIO)
+      - name: Build clean r2z target sequentially
         run: |
           cd src
           for tc in $(find "$PWD" -maxdepth 4 -type d -name "bin" 2>/dev/null | grep -E "brcm|mips|toolchain"); do
             export PATH="$tc:$PATH"
           done
-          echo "PATH=$PATH"
           cd release/src-rt
-          make -j"$(nproc)" r2z
+          make -j1 r2z
 
-      - name: Collect firmware and UVC kernel modules
+      - name: Collect built firmware images
         run: |
           mkdir -p /tmp/artifacts
-          find "$GITHUB_WORKSPACE/src" \
-            \( -name "*.trx" -o -name "videodev.ko" -o -name "uvcvideo.ko" -o -name "v4l2-*.ko" \) \
-            -exec cp -v {} /tmp/artifacts/ \;
+          find "$GITHUB_WORKSPACE/src" -name "*.trx" -exec cp -v {} /tmp/artifacts/ \;
           ls -lh /tmp/artifacts/
           test -n "$(ls -A /tmp/artifacts 2>/dev/null)"
           sha256sum /tmp/artifacts/*
@@ -62,7 +45,7 @@ jobs:
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: rtn66u-freshtomato-uvc
+          name: rtn66u-freshtomato-r2z
           path: /tmp/artifacts/*
           retention-days: 2
           if-no-files-found: error

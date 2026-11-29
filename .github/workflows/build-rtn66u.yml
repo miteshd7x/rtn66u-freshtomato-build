@@ -1,0 +1,59 @@
+name: Build FreshTomato RT-N66U with UVC
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check runner resources
+        run: |
+          df -h
+          nproc
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential net-tools git autoconf autoconf-archive m4 bison flex g++ \
+            libtool gcc binutils patch bzip2 make gettext unzip zlib1g-dev libc6 gperf \
+            automake groff libncurses-dev gawk autopoint shtool autogen mtd-utils \
+            pkg-config libssl-dev cpio bc rsync ca-certificates
+
+      - name: Clone FreshTomato MIPS source
+        run: |
+          git clone --depth 1 https://github.com/FreshTomato-Project/freshtomato-mips.git src
+
+      - name: Enable videodev and uvcvideo modules in kernel configs
+        run: |
+          cd src
+          for cfg in $(find . -name "*config*" -type f 2>/dev/null | grep -E "26|3|n66|mips"); do
+            if grep -q "CONFIG_USB_SUPPORT" "$cfg" 2>/dev/null; then
+              sed -i 's/# CONFIG_VIDEO_DEV is not set/CONFIG_VIDEO_DEV=m/' "$cfg"
+              sed -i 's/CONFIG_VIDEO_DEV=n/CONFIG_VIDEO_DEV=m/' "$cfg"
+              sed -i 's/# CONFIG_USB_VIDEO_CLASS is not set/CONFIG_USB_VIDEO_CLASS=m/' "$cfg"
+              sed -i 's/CONFIG_USB_VIDEO_CLASS=n/CONFIG_USB_VIDEO_CLASS=m/' "$cfg"
+            fi
+          done
+
+      - name: Build RT-N66U target and collect outputs
+        run: |
+          cd src/release/src-rt
+          make help | grep -i -E "n66|64k|aio" || true
+          # Replace "n66u" below with the exact RT-N66U target from make help if needed
+          make n66u || true
+          mkdir -p /tmp/artifacts
+          find / -path /proc -prune -o -path /sys -prune -o -path /dev -prune -o \
+            \( -name "*N66U*.trx" -o -name "videodev.ko" -o -name "uvcvideo.ko" \) \
+            -exec cp -v {} /tmp/artifacts/ \; 2>/dev/null || true
+          ls -lh /tmp/artifacts/
+          sha256sum /tmp/artifacts/* 2>/dev/null || true
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rtn66u-freshtomato-uvc
+          path: /tmp/artifacts/*
+          retention-days: 2
+          if-no-files-found: warn

@@ -21,6 +21,16 @@ jobs:
             automake groff libncurses-dev gawk autopoint shtool autogen mtd-utils \
             gcc-multilib lib32stdc++6 lib32z1-dev pkg-config libssl-dev cpio bc rsync ca-certificates
 
+      - name: Install compatible CMake (3.28.x)
+        run: |
+          sudo apt-get remove -y cmake cmake-data || true
+          VER="3.28.6"
+          ARCH="$(uname -m)"
+          wget -q "https://github.com/Kitware/CMake/releases/download/v${VER}/cmake-${VER}-linux-${ARCH}.tar.gz" -O /tmp/cmake.tar.gz
+          sudo tar -xzf /tmp/cmake.tar.gz -C /usr/local --strip-components=1
+          rm -f /tmp/cmake.tar.gz
+          cmake --version
+          
       - name: Clone FreshTomato MIPS source
         run: |
           git clone --depth 1 https://github.com/FreshTomato-Project/freshtomato-mips.git src

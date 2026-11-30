@@ -1,4 +1,4 @@
-name: Build FreshTomato RT-N66U (Clean r2z Baseline)
+name: Build FreshTomato RT-N66U (UVC r2z)
 
 on:
   workflow_dispatch:
@@ -30,15 +30,18 @@ jobs:
           sudo tar -xzf /tmp/cmake.tar.gz -C /usr/local --strip-components=1
           rm -f /tmp/cmake.tar.gz
           cmake --version
-          
+
       - name: Clone FreshTomato MIPS source
         run: |
           git clone --depth 1 https://github.com/FreshTomato-Project/freshtomato-mips.git src
 
-      - name: Build r2z target sequentially
+      - name: Build r2z target sequentially with UVC modules
         env:
           CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+          HOSTCFLAGS: "-Wno-error=incompatible-pointer-types -fgnu89-inline -Wno-error=return-mismatch"
         run: |
+          set -e
+
           if [ -d "$PWD/src/release/src-rt" ]; then
             SRC_ROOT="$PWD/src"
           elif [ -d "$PWD/release/src-rt" ]; then
@@ -62,13 +65,33 @@ jobs:
             export PATH="$tc:$PATH"
           done
 
+          # Seed initial config so the MIPS kernel .config exists before toggling UVC options
           cd "$SRC_ROOT/release/src-rt"
-          yes "" | make -j1 r2z HOSTCFLAGS="-Wno-error=incompatible-pointer-types -fgnu89-inline -Wno-error=return-mismatch"
+          yes "" | make -j1 r2z || true
 
-      - name: Collect built firmware images
+          KCONF="$(find "$SRC_ROOT" -path "*linux-2.6/.config" 2>/dev/null | head -n 1)"
+          echo "Found kernel config: $KCONF"
+          test -n "$KCONF"
+
+          for opt in \
+            CONFIG_VIDEO_DEV \
+            CONFIG_VIDEO_V4L2_COMMON \
+            CONFIG_VIDEO_MEDIA \
+            CONFIG_USB_VIDEO_CLASS \
+            CONFIG_USB_VIDEO_CLASS_INPUT_EVDEV; do
+            sed -i "/^${opt}[= ]/d; /^# ${opt} is not set/d" "$KCONF"
+            echo "${opt}=m" >> "$KCONF"
+          done
+
+          grep -E "^CONFIG_(VIDEO_DEV|USB_VIDEO_CLASS)=" "$KCONF" || true
+
+          # Build full r2z target with UVC modules enabled
+          yes "" | make -j1 r2z
+
+      - name: Collect built firmware images and UVC modules
         run: |
           mkdir -p /tmp/artifacts
-          find "$GITHUB_WORKSPACE/src" -name "*.trx" -exec cp -v {} /tmp/artifacts/ \;
+          find "$GITHUB_WORKSPACE/src" \( -name "*.trx" -o -name "videodev.ko" -o -name "uvcvideo.ko" \) -exec cp -v {} /tmp/artifacts/ \;
           ls -lh /tmp/artifacts/
           test -n "$(ls -A /tmp/artifacts 2>/dev/null)"
           sha256sum /tmp/artifacts/*
@@ -76,7 +99,7 @@ jobs:
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: rtn66u-freshtomato-r2z
+          name: rtn66u-freshtomato-r2z-uvc
           path: /tmp/artifacts/*
           retention-days: 2
           if-no-files-found: error

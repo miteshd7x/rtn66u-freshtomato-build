@@ -97,7 +97,7 @@ jobs:
           sha256sum /tmp/artifacts/*
 
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: rtn66u-freshtomato-r2z-uvc
           path: /tmp/artifacts/*

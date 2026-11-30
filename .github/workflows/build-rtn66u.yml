@@ -26,6 +26,8 @@ jobs:
           git clone --depth 1 https://github.com/FreshTomato-Project/freshtomato-mips.git src
 
       - name: Build clean r2z target sequentially
+        env:
+          CMAKE_POLICY_VERSION_MINIMUM: "3.5"
         run: |
           cd src
           for tc in $(find "$PWD" -maxdepth 4 -type d -name "bin" 2>/dev/null | grep -E "brcm|mips|toolchain"); do

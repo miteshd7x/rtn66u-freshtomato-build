@@ -38,14 +38,14 @@ jobs:
       - name: Build r2z target sequentially
         env:
           CMAKE_POLICY_VERSION_MINIMUM: "3.5"
-          HOSTCFLAGS: "-Wno-error=incompatible-pointer-types"
+          HOSTCFLAGS: "-Wno-error=incompatible-pointer-types -fgnu89-inline"
         run: |
           cd src
           for tc in $(find "$PWD" -maxdepth 4 -type d -name "bin" 2>/dev/null | grep -E "brcm|mips|toolchain"); do
             export PATH="$tc:$PATH"
           done
           cd release/src-rt
-          yes "" | make -j1 r2z HOSTCFLAGS="-Wno-error=incompatible-pointer-types"
+          yes "" | make -j1 r2z HOSTCFLAGS="-Wno-error=incompatible-pointer-types -fgnu89-inline"
 
       - name: Collect built firmware images
         run: |

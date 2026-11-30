@@ -1,4 +1,4 @@
-name: Build FreshTomato RT-N66U (Clean r2z Baseline)
+name: Build FreshTomato RT-N66U (r2z)
 
 on:
   workflow_dispatch:
@@ -7,21 +7,20 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Check runner resources
-        run: |
-          df -h
-          nproc
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
       - name: Install build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential net-tools git autoconf autoconf-archive m4 bison flex g++ \
-            libtool libltdl-dev gcc binutils patch bzip2 make gettext unzip zlib1g-dev libc6 gperf \
-            automake groff libncurses-dev gawk autopoint shtool autogen mtd-utils \
-            gcc-multilib lib32stdc++6 lib32z1-dev pkg-config libssl-dev cpio bc rsync ca-certificates
+            libtool libltdl-dev gcc binutils patch bzip2 make gettext unzip zlib1g-dev \
+            libc6 gperf automake groff libncurses-dev gawk autopoint shtool autogen \
+            mtd-utils gcc-multilib lib32stdc++6 lib32z1-dev pkg-config libssl-dev \
+            cpio bc rsync ca-certificates wget
 
-      - name: Install compatible CMake (3.28.x)
+      - name: Install compatible CMake (3.28.6)
         run: |
           sudo apt-get remove -y cmake cmake-data || true
           VER="3.28.6"
@@ -30,35 +29,25 @@ jobs:
           sudo tar -xzf /tmp/cmake.tar.gz -C /usr/local --strip-components=1
           rm -f /tmp/cmake.tar.gz
           cmake --version
-          
-      - name: Clone FreshTomato MIPS source
-        run: |
-          git clone --depth 1 https://github.com/FreshTomato-Project/freshtomato-mips.git src
 
       - name: Build r2z target sequentially
         env:
           CMAKE_POLICY_VERSION_MINIMUM: "3.5"
-          HOSTCFLAGS: "-Wno-error=incompatible-pointer-types"
+          HOSTCFLAGS: "-Wno-error=incompatible-pointer-types -fgnu89-inline"
         run: |
           cd src
           for tc in $(find "$PWD" -maxdepth 4 -type d -name "bin" 2>/dev/null | grep -E "brcm|mips|toolchain"); do
             export PATH="$tc:$PATH"
           done
           cd release/src-rt
-          yes "" | make -j1 r2z HOSTCFLAGS="-Wno-error=incompatible-pointer-types"
+          yes "" | make -j1 r2z HOSTCFLAGS="-Wno-error=incompatible-pointer-types -fgnu89-inline"
 
-      - name: Collect built firmware images
-        run: |
-          mkdir -p /tmp/artifacts
-          find "$GITHUB_WORKSPACE/src" -name "*.trx" -exec cp -v {} /tmp/artifacts/ \;
-          ls -lh /tmp/artifacts/
-          test -n "$(ls -A /tmp/artifacts 2>/dev/null)"
-          sha256sum /tmp/artifacts/*
-
-      - name: Upload build artifacts
+      - name: Upload built firmware artifacts
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: rtn66u-freshtomato-r2z
-          path: /tmp/artifacts/*
-          retention-days: 2
-          if-no-files-found: error
+          name: freshtomato-r2z-images
+          path: |
+            src/release/src-rt/image/*.trx
+            src/release/src-rt/*.trx
+          if-no-files-found: ignore

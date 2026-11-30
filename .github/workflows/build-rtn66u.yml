@@ -65,7 +65,7 @@ jobs:
             export PATH="$tc:$PATH"
           done
 
-          # Seed initial config so the MIPS kernel .config exists before toggling UVC options
+          # Seed initial config so linux-2.6/.config exists before toggling UVC options
           cd "$SRC_ROOT/release/src-rt"
           yes "" | make -j1 r2z || true
 
@@ -90,8 +90,13 @@ jobs:
 
       - name: Collect built firmware images and UVC modules
         run: |
+          set -e
           mkdir -p /tmp/artifacts
-          find "$GITHUB_WORKSPACE/src" \( -name "*.trx" -o -name "videodev.ko" -o -name "uvcvideo.ko" \) -exec cp -v {} /tmp/artifacts/ \;
+
+          find "$GITHUB_WORKSPACE/src" -name "*.trx" -exec ls -lh {} + || true
+          find "$GITHUB_WORKSPACE/src/release/src-rt/image" -maxdepth 1 -name "*.trx" -size +1M -exec cp -v {} /tmp/artifacts/ \;
+          find "$GITHUB_WORKSPACE/src" \( -name "videodev.ko" -o -name "uvcvideo.ko" \) -size +0c -exec cp -v {} /tmp/artifacts/ \;
+
           ls -lh /tmp/artifacts/
           test -n "$(ls -A /tmp/artifacts 2>/dev/null)"
           sha256sum /tmp/artifacts/*

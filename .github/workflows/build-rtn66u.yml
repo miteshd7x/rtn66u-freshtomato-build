@@ -38,13 +38,31 @@ jobs:
       - name: Build r2z target sequentially
         env:
           CMAKE_POLICY_VERSION_MINIMUM: "3.5"
-          HOSTCFLAGS: "-Wno-error=incompatible-pointer-types -fgnu89-inline"
         run: |
-          cd src
-          for tc in $(find "$PWD" -maxdepth 4 -type d -name "bin" 2>/dev/null | grep -E "brcm|mips|toolchain"); do
+          if [ -d "$PWD/src/release/src-rt" ]; then
+            SRC_ROOT="$PWD/src"
+          elif [ -d "$PWD/release/src-rt" ]; then
+            SRC_ROOT="$PWD"
+          else
+            SRC_ROOT="$(dirname "$(dirname "$(find "$PWD" -maxdepth 4 -type d -name "src-rt" 2>/dev/null | head -n 1)")")"
+          fi
+          echo "Using SRC_ROOT=$SRC_ROOT"
+          test -n "$SRC_ROOT" && test -d "$SRC_ROOT/release/src-rt"
+
+          mkdir -p /tmp/hostbin
+          cat <<'EOF' > /tmp/hostbin/gcc
+          #!/usr/bin/env bash
+          exec /usr/bin/gcc -Wno-error=incompatible-pointer-types -fgnu89-inline "$@"
+          EOF
+          chmod +x /tmp/hostbin/gcc
+          /tmp/hostbin/gcc --version
+
+          export PATH="/tmp/hostbin:$PATH"
+          for tc in $(find "$PWD" -maxdepth 5 -type d -name "bin" 2>/dev/null | grep -E "brcm|mips|toolchain"); do
             export PATH="$tc:$PATH"
           done
-          cd release/src-rt
+
+          cd "$SRC_ROOT/release/src-rt"
           yes "" | make -j1 r2z HOSTCFLAGS="-Wno-error=incompatible-pointer-types -fgnu89-inline"
 
       - name: Collect built firmware images

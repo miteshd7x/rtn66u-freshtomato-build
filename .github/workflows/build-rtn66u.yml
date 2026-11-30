@@ -52,7 +52,7 @@ jobs:
           mkdir -p /tmp/hostbin
           cat <<'EOF' > /tmp/hostbin/gcc
           #!/usr/bin/env bash
-          exec /usr/bin/gcc -Wno-error=incompatible-pointer-types -fgnu89-inline "$@"
+          exec /usr/bin/gcc -Wno-error=incompatible-pointer-types -fgnu89-inline -Wno-error=return-mismatch "$@"
           EOF
           chmod +x /tmp/hostbin/gcc
           /tmp/hostbin/gcc --version
@@ -63,7 +63,7 @@ jobs:
           done
 
           cd "$SRC_ROOT/release/src-rt"
-          yes "" | make -j1 r2z HOSTCFLAGS="-Wno-error=incompatible-pointer-types -fgnu89-inline"
+          yes "" | make -j1 r2z HOSTCFLAGS="-Wno-error=incompatible-pointer-types -fgnu89-inline -Wno-error=return-mismatch"
 
       - name: Collect built firmware images
         run: |

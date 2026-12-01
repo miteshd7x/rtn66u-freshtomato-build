@@ -31,11 +31,11 @@ jobs:
           rm -f /tmp/cmake.tar.gz
           cmake --version
 
-      - name: Clone FreshTomato MIPS source
+      - name: Clone FreshTomato MIPS source (mips-RT-AC)
         run: |
-          git clone --depth 1 https://github.com/FreshTomato-Project/freshtomato-mips.git src
+          git clone --depth 1 -b mips-RT-AC https://github.com/FreshTomato-Project/freshtomato-mips.git src
 
-      - name: Build r64z target with UVC modules
+      - name: Build r64z kernel modules and bundle UVC into rootfs
         env:
           CMAKE_POLICY_VERSION_MINIMUM: "3.5"
           HOSTCFLAGS: "-Wno-error=incompatible-pointer-types -fgnu89-inline -Wno-error=return-mismatch"
@@ -43,7 +43,8 @@ jobs:
           set -euo pipefail
 
           SRC_ROOT="$PWD/src"
-          test -d "$SRC_ROOT/release/src-rt"
+          RT_DIR="$SRC_ROOT/release/src-rt"
+          test -d "$RT_DIR"
 
           mkdir -p /tmp/hostbin
           cat <<'EOF' > /tmp/hostbin/gcc
@@ -57,10 +58,10 @@ jobs:
             export PATH="$tc:$PATH"
           done
 
-          cd "$SRC_ROOT/release/src-rt"
+          cd "$RT_DIR"
           make help | grep -E "r64z|N66U" || true
 
-          # Seed initial build and kernel .config
+          # 1. Seed initial configuration and kernel .config
           yes "" | make -j1 r64z || true
 
           KCONF="$(find "$SRC_ROOT" -path "*linux-2.6/.config" 2>/dev/null | head -n 1)"
@@ -78,12 +79,35 @@ jobs:
             echo "${opt}=m" >> "$KCONF"
           done
 
-          # Reconcile Kconfig dependencies cleanly before building
           yes "" | make -C "$KDIR" ARCH=mips oldconfig || true
-          grep -E "^CONFIG_(VIDEO_DEV|VIDEO_V4L2|USB_VIDEO_CLASS)=" "$KCONF" || true
+          grep -E "^CONFIG_(VIDEO_DEV|VIDEO_V4L2|VIDEO_MEDIA|USB_VIDEO_CLASS)=" "$KCONF" || true
 
-          # Build full r64z target
+          # 2. Explicitly build kernel modules first so videodev.ko and uvcvideo.ko exist
+          make -C "$KDIR" ARCH=mips -j1 modules || true
+
+          echo "=== Kernel module build locations ==="
+          find "$KDIR" \( -name "videodev.ko" -o -name "uvcvideo.ko" -o -name "v4l2-common.ko" \) -exec ls -lh {} + || true
+
+          # 3. Stage built UVC modules into target/rootfs lib/modules trees before final image pack
+          ROOTFS_MOD_DIRS="$(find "$RT_DIR" -maxdepth 4 -type d -path "*/lib/modules/*" 2>/dev/null || true)"
+          echo "=== Candidate rootfs module directories ==="
+          echo "$ROOTFS_MOD_DIRS"
+
+          for ko in $(find "$KDIR" \( -name "videodev.ko" -o -name "uvcvideo.ko" -o -name "v4l2-common.ko" \) -size +0c 2>/dev/null); do
+            rel_path="${ko#$KDIR/}"
+            for mod_root in $ROOTFS_MOD_DIRS; do
+              dest_dir="$mod_root/kernel/$(dirname "$rel_path")"
+              mkdir -p "$dest_dir"
+              cp -f "$ko" "$dest_dir/"
+              echo "Staged $ko -> $dest_dir/"
+            done
+          done
+
+          # 4. Run full r64z target build to pack final .trx image
           yes "" | make -j1 r64z
+
+          echo "=== Verify UVC modules in staging/image trees after build ==="
+          find "$RT_DIR" -path "*image*" -o -path "*target*" 2>/dev/null | grep -E "videodev\.ko|uvcvideo\.ko" || true
 
       - name: Collect built firmware images and UVC modules
         run: |
@@ -92,7 +116,7 @@ jobs:
 
           find "$GITHUB_WORKSPACE/src" -name "*.trx" -exec ls -lh {} + || true
           find "$GITHUB_WORKSPACE/src/release/src-rt/image" -maxdepth 1 -name "*.trx" -size +1M -exec cp -v {} /tmp/artifacts/ \;
-          find "$GITHUB_WORKSPACE/src" \( -name "videodev.ko" -o -name "uvcvideo.ko" \) -size +0c -exec cp -v {} /tmp/artifacts/ \;
+          find "$GITHUB_WORKSPACE/src" \( -name "videodev.ko" -o -name "uvcvideo.ko" -o -name "v4l2-common.ko" \) -size +0c -exec cp -v {} /tmp/artifacts/ \;
 
           ls -lh /tmp/artifacts/
           test -n "$(ls -A /tmp/artifacts 2>/dev/null)"

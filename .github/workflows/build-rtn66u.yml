@@ -1,4 +1,4 @@
-name: Build FreshTomato RT-N66U (UVC r2z)
+name: Build FreshTomato RT-N66U (UVC r64z)
 
 on:
   workflow_dispatch:
@@ -19,9 +19,9 @@ jobs:
             build-essential net-tools git autoconf autoconf-archive m4 bison flex g++ \
             libtool libltdl-dev gcc binutils patch bzip2 make gettext unzip zlib1g-dev libc6 gperf \
             automake groff libncurses-dev gawk autopoint shtool autogen mtd-utils \
-            gcc-multilib lib32stdc++6 lib32z1-dev pkg-config libssl-dev cpio bc rsync ca-certificates
+            gcc-multilib lib32stdc++6 lib32z1-dev pkg-config libssl-dev cpio bc rsync ca-certificates wget
 
-      - name: Install compatible CMake (3.28.x)
+      - name: Install compatible CMake (3.28.6)
         run: |
           sudo apt-get remove -y cmake cmake-data || true
           VER="3.28.6"
@@ -35,22 +35,15 @@ jobs:
         run: |
           git clone --depth 1 https://github.com/FreshTomato-Project/freshtomato-mips.git src
 
-      - name: Build r2z target sequentially with UVC modules
+      - name: Build r64z target with UVC modules
         env:
           CMAKE_POLICY_VERSION_MINIMUM: "3.5"
           HOSTCFLAGS: "-Wno-error=incompatible-pointer-types -fgnu89-inline -Wno-error=return-mismatch"
         run: |
-          set -e
+          set -euo pipefail
 
-          if [ -d "$PWD/src/release/src-rt" ]; then
-            SRC_ROOT="$PWD/src"
-          elif [ -d "$PWD/release/src-rt" ]; then
-            SRC_ROOT="$PWD"
-          else
-            SRC_ROOT="$(dirname "$(dirname "$(find "$PWD" -maxdepth 4 -type d -name "src-rt" 2>/dev/null | head -n 1)")")"
-          fi
-          echo "Using SRC_ROOT=$SRC_ROOT"
-          test -n "$SRC_ROOT" && test -d "$SRC_ROOT/release/src-rt"
+          SRC_ROOT="$PWD/src"
+          test -d "$SRC_ROOT/release/src-rt"
 
           mkdir -p /tmp/hostbin
           cat <<'EOF' > /tmp/hostbin/gcc
@@ -58,18 +51,20 @@ jobs:
           exec /usr/bin/gcc -Wno-error=incompatible-pointer-types -fgnu89-inline -Wno-error=return-mismatch "$@"
           EOF
           chmod +x /tmp/hostbin/gcc
-          /tmp/hostbin/gcc --version
 
           export PATH="/tmp/hostbin:$PATH"
-          for tc in $(find "$PWD" -maxdepth 5 -type d -name "bin" 2>/dev/null | grep -E "brcm|mips|toolchain"); do
+          for tc in $(find "$SRC_ROOT" -maxdepth 5 -type d -name "bin" 2>/dev/null | grep -E "brcm|mips|toolchain"); do
             export PATH="$tc:$PATH"
           done
 
-          # Seed initial config so linux-2.6/.config exists before toggling UVC options
           cd "$SRC_ROOT/release/src-rt"
-          yes "" | make -j1 r2z || true
+          make help | grep -E "r64z|N66U" || true
+
+          # Seed initial build and kernel .config
+          yes "" | make -j1 r64z || true
 
           KCONF="$(find "$SRC_ROOT" -path "*linux-2.6/.config" 2>/dev/null | head -n 1)"
+          KDIR="$(dirname "$KCONF")"
           echo "Found kernel config: $KCONF"
           test -n "$KCONF"
 
@@ -83,14 +78,16 @@ jobs:
             echo "${opt}=m" >> "$KCONF"
           done
 
-          grep -E "^CONFIG_(VIDEO_DEV|USB_VIDEO_CLASS)=" "$KCONF" || true
+          # Reconcile Kconfig dependencies cleanly before building
+          yes "" | make -C "$KDIR" ARCH=mips oldconfig || true
+          grep -E "^CONFIG_(VIDEO_DEV|VIDEO_V4L2|USB_VIDEO_CLASS)=" "$KCONF" || true
 
-          # Build full r2z target with UVC modules enabled
-          yes "" | make -j1 r2z
+          # Build full r64z target
+          yes "" | make -j1 r64z
 
       - name: Collect built firmware images and UVC modules
         run: |
-          set -e
+          set -euo pipefail
           mkdir -p /tmp/artifacts
 
           find "$GITHUB_WORKSPACE/src" -name "*.trx" -exec ls -lh {} + || true
@@ -104,7 +101,7 @@ jobs:
       - name: Upload build artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: rtn66u-freshtomato-r2z-uvc
+          name: rtn66u-freshtomato-r64z-uvc
           path: /tmp/artifacts/*
           retention-days: 2
           if-no-files-found: error

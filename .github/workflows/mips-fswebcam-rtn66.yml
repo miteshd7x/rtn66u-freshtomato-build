@@ -10,7 +10,7 @@ jobs:
       - name: Checkout FreshTomato MIPS source
         uses: actions/checkout@v4
         with:
-          repository: your-org/freshtomato-mips
+          repository: FreshTomato-Project/freshtomato-mips.git
           ref: mips-RT-AC
           path: freshtomato-mips
 

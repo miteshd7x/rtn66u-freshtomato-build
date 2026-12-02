@@ -1,0 +1,102 @@
+name: Build fswebcam for RT-N66U (K26 MIPS)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-fswebcam:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout FreshTomato MIPS source
+        uses: actions/checkout@v4
+        with:
+          repository: your-org/freshtomato-mips
+          ref: mips-RT-AC
+          path: freshtomato-mips
+
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential autoconf automake libtool pkg-config cmake git curl file binutils
+
+      - name: Locate K26 MIPS cross-compiler in freshtomato-mips
+        id: toolchain
+        run: |
+          GCC_PATH=$(find "${GITHUB_WORKSPACE}/freshtomato-mips" -maxdepth 4 -name "*mipsel*gcc" -type f 2>/dev/null | head -n 1)
+          echo "Detected compiler: ${GCC_PATH}"
+          test -n "${GCC_PATH}"
+
+          BIN_DIR=$(dirname "${GCC_PATH}")
+          PREFIX=$(basename "${GCC_PATH}" | sed 's/-gcc$//')
+          echo "bin_dir=${BIN_DIR}" >> "$GITHUB_OUTPUT"
+          echo "cross_prefix=${PREFIX}" >> "$GITHUB_OUTPUT"
+
+          "${GCC_PATH}" -dumpmachine
+          "${GCC_PATH}" -v
+
+      - name: Build static libgd for K26 MIPS
+        run: |
+          export PATH="${{ steps.toolchain.outputs.bin_dir }}:$PATH"
+          export CROSS="${{ steps.toolchain.outputs.cross_prefix }}"
+          export CC="${CROSS}-gcc"
+          export CXX="${CROSS}-g++"
+          export AR="${CROSS}-ar"
+          export RANLIB="${CROSS}-ranlib"
+          export LD="${CROSS}-ld"
+          export NM="${CROSS}-nm"
+          export STRIP="${CROSS}-strip"
+
+          export STAGING="${RUNNER_TEMP}/k26-mips-staging"
+          export CFLAGS="-I${STAGING}/include -Os"
+          export CPPFLAGS="-I${STAGING}/include"
+          export LDFLAGS="-L${STAGING}/lib"
+          export PKG_CONFIG_PATH="${STAGING}/lib/pkgconfig"
+
+          mkdir -p "${STAGING}" "${RUNNER_TEMP}/src"
+          cd "${RUNNER_TEMP}/src"
+          git clone --depth 1 https://github.com/libgd/libgd.git
+          cd libgd
+          ./bootstrap.sh
+          ./configure \
+            --host="${CROSS}" \
+            --prefix="${STAGING}" \
+            --enable-static \
+            --disable-shared \
+            --without-x \
+            --without-fontconfig \
+            --without-freetype \
+            --without-jpeg \
+            --without-png \
+            --without-zlib
+          make -j"$(nproc)"
+          make install
+          ls -la "${STAGING}/lib/libgd.a"
+
+      - name: Build fswebcam for K26 MIPS
+        run: |
+          export PATH="${{ steps.toolchain.outputs.bin_dir }}:$PATH"
+          export CROSS="${{ steps.toolchain.outputs.cross_prefix }}"
+          export CC="${CROSS}-gcc"
+          export STAGING="${RUNNER_TEMP}/k26-mips-staging"
+          export OUTDIR="${RUNNER_TEMP}/fswebcam-k26-out"
+
+          mkdir -p "${OUTDIR}" "${RUNNER_TEMP}/src"
+          cd "${RUNNER_TEMP}/src"
+          git clone --depth 1 https://github.com/fsphil/fswebcam.git
+          cd fswebcam
+          ./configure \
+            --host="${CROSS}" \
+            --prefix="${RUNNER_TEMP}/fswebcam-install" \
+            CPPFLAGS="-I${STAGING}/include" \
+            LDFLAGS="-L${STAGING}/lib"
+          make -j"$(nproc)"
+
+          "${CROSS}-strip" -s fswebcam -o "${OUTDIR}/fswebcam"
+          file "${OUTDIR}/fswebcam"
+          "${CROSS}-readelf" -d "${OUTDIR}/fswebcam" | grep -E "NEEDED|RPATH|RUNPATH" || true
+
+      - name: Upload fswebcam K26 MIPS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fswebcam-rt-n66u-k26-mips
+          path: ${{ runner.temp }}/fswebcam-k26-out/fswebcam

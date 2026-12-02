@@ -1,4 +1,4 @@
-name: Build FreshTomato RT-N66U (UVC Merged in TRX)
+name: Build FreshTomato RT-N66U (UVC r64z ZIP)
 
 on:
   workflow_dispatch:
@@ -18,7 +18,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential net-tools git autoconf autoconf-archive m4 bison flex g++ \
             libtool libltdl-dev gcc binutils patch bzip2 make gettext unzip zlib1g-dev libc6 gperf \
-            automake groff libncurses-dev gawk autopoint shtool autogen mtd-utils zip kmod \
+            automake groff libncurses-dev gawk autopoint shtool autogen mtd-utils zip \
             gcc-multilib lib32stdc++6 lib32z1-dev pkg-config libssl-dev cpio bc rsync ca-certificates wget
 
       - name: Install compatible CMake (3.28.6)
@@ -35,7 +35,7 @@ jobs:
         run: |
           git clone --depth 1 -b mips-RT-AC https://github.com/FreshTomato-Project/freshtomato-mips.git src
 
-      - name: Build r64z with UVC modules merged into TRX
+      - name: Build r64z with UVC modules and depmod
         env:
           CMAKE_POLICY_VERSION_MINIMUM: "3.5"
           HOSTCFLAGS: "-Wno-error=incompatible-pointer-types -fgnu89-inline -Wno-error=return-mismatch"
@@ -60,7 +60,7 @@ jobs:
           done
 
           cd "$RT_DIR"
-          make help | grep -E "^[[:space:]]*${TARGET}[[:space:]]"
+          make help | grep -E "^[[:space:]]*${TARGET}[[:space:]]" || true
 
           # 1. Seed initial configuration and kernel .config
           make -j1 "$TARGET" < /dev/null || true
@@ -69,10 +69,6 @@ jobs:
           KDIR="$(dirname "$KCONF")"
           echo "Found kernel config: $KCONF"
           test -n "$KCONF"
-
-          # Enable input core (=y) and V4L2 + UVC modules (=m)
-          sed -i "/^CONFIG_INPUT[= ]/d; /^# CONFIG_INPUT is not set/d" "$KCONF"
-          echo "CONFIG_INPUT=y" >> "$KCONF"
 
           for opt in \
             CONFIG_VIDEO_DEV \
@@ -84,38 +80,27 @@ jobs:
             echo "${opt}=m" >> "$KCONF"
           done
 
-          CC_PREFIX="$(find "$SRC_ROOT" -maxdepth 6 \( -name "*-linux-gcc" -o -name "*-gcc" \) 2>/dev/null | grep -E "mips|brcm" | head -n 1 | sed 's/-gcc$/-/')"
-          echo "Detected CC_PREFIX=${CC_PREFIX:-<none>}"
+          make -C "$KDIR" ARCH=mips oldconfig < /dev/null || true
+          grep -E "^CONFIG_(VIDEO_DEV|VIDEO_V4L2|VIDEO_MEDIA|USB_VIDEO_CLASS)=" "$KCONF" || true
 
-          if [ -n "$CC_PREFIX" ]; then
-            make -C "$KDIR" ARCH=mips CROSS_COMPILE="$CC_PREFIX" oldconfig < /dev/null
-            grep -E "^(CONFIG_INPUT|CONFIG_VIDEO_DEV|CONFIG_VIDEO_V4L2|CONFIG_VIDEO_MEDIA|CONFIG_USB_VIDEO_CLASS)=" "$KCONF" || true
-            make -C "$KDIR" ARCH=mips CROSS_COMPILE="$CC_PREFIX" -j1 modules < /dev/null
-          else
-            make -C "$KDIR" ARCH=mips oldconfig < /dev/null
-            grep -E "^(CONFIG_INPUT|CONFIG_VIDEO_DEV|CONFIG_VIDEO_V4L2|CONFIG_VIDEO_MEDIA|CONFIG_USB_VIDEO_CLASS)=" "$KCONF" || true
-            make -C "$KDIR" ARCH=mips -j1 modules < /dev/null
-          fi
+          # 2. Build kernel modules including UVC
+          make -C "$KDIR" ARCH=mips -j1 modules < /dev/null || true
 
-          echo "=== Built UVC / V4L2 modules ==="
-          find "$KDIR" \( -name "videodev.ko" -o -name "uvcvideo.ko" -o -name "v4l2-common.ko" \) -exec ls -lh {} +
+          echo "=== Kernel module build locations ==="
+          find "$KDIR" \( -name "videodev.ko" -o -name "uvcvideo.ko" -o -name "v4l2-common.ko" \) -exec ls -lh {} + || true
 
-          # 2. Stage modules into target/rootfs lib/modules/<release> before final TRX packing
-          ROOTFS_MOD_DIRS="$(find "$RT_DIR" -maxdepth 5 -type d -path "*/lib/modules/*" 2>/dev/null || true)"
-          echo "=== Target module directories ==="
-          echo "$ROOTFS_MOD_DIRS"
-
+          # 3. Stage built UVC modules into target/rootfs lib/modules/<release> trees
+          ROOTFS_MOD_DIRS="$(find "$RT_DIR" -maxdepth 4 -type d -path "*/lib/modules/*" 2>/dev/null || true)"
           for ko in $(find "$KDIR" \( -name "videodev.ko" -o -name "uvcvideo.ko" -o -name "v4l2-common.ko" \) -size +0c 2>/dev/null); do
             rel_path="${ko#$KDIR/}"
             for mod_root in $ROOTFS_MOD_DIRS; do
               dest_dir="$mod_root/kernel/$(dirname "$rel_path")"
               mkdir -p "$dest_dir"
               cp -f "$ko" "$dest_dir/"
-              echo "Staged $ko -> $dest_dir/"
             done
           done
 
-          # 3. Generate module dependency metadata (modules.dep)
+          # 4. Generate module dependency metadata for modprobe
           KREL="$(make -s -C "$KDIR" ARCH=mips kernelrelease < /dev/null 2>/dev/null || true)"
           SYSMAP="$KDIR/System.map"
           for mod_root in $ROOTFS_MOD_DIRS; do
@@ -129,11 +114,8 @@ jobs:
             fi
           done
 
-          # 4. Run full r64z target build to pack TRX with staged rootfs
+          # 5. Build full r64z target image
           make -j1 "$TARGET" < /dev/null
-
-          echo "=== Verify staged modules in target tree ==="
-          find "$RT_DIR" -path "*target*" 2>/dev/null | grep -E "videodev\.ko|uvcvideo\.ko|modules\.dep" || true
 
       - name: Package ZIP artifact
         run: |

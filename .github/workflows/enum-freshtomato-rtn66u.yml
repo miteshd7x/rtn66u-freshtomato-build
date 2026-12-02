@@ -1,0 +1,27 @@
+name: Build FreshTomato RT-N66U (UVC)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential net-tools git autoconf autoconf-archive m4 bison flex g++ \
+            libtool libltdl-dev gcc binutils patch bzip2 make gettext unzip zlib1g-dev libc6 gperf \
+            automake groff libncurses-dev gawk autopoint shtool autogen mtd-utils \
+            gcc-multilib lib32stdc++6 lib32z1-dev pkg-config libssl-dev cpio bc rsync ca-certificates wget
+
+      - name: Clone FreshTomato MIPS source (mips-RT-AC)
+        run: |
+          git clone --depth 1 -b mips-RT-AC https://github.com/FreshTomato-Project/freshtomato-mips.git src
+
+      - name: List RT-N66U / 64K targets from Makefile
+        run: |
+          set -euo pipefail
+          cd src/release/src-rt
+          make help | grep -iE "n66|ac6x|64k|aio" || grep -E "^[a-zA-Z0-9_-]+:" Makefile | grep -iE "n66|ac6x|64" || true

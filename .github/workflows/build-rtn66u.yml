@@ -63,7 +63,7 @@ jobs:
           make help | grep -E "^[[:space:]]*${TARGET}[[:space:]]" || true
 
           # 1. Seed initial configuration and kernel .config
-          yes "" | make -j1 "$TARGET" || true
+          make -j1 "$TARGET" < /dev/null || true
 
           KCONF="$(find "$SRC_ROOT" -path "*linux-2.6/.config" 2>/dev/null | head -n 1)"
           KDIR="$(dirname "$KCONF")"
@@ -80,11 +80,11 @@ jobs:
             echo "${opt}=m" >> "$KCONF"
           done
 
-          yes "" | make -C "$KDIR" ARCH=mips oldconfig || true
+          make -C "$KDIR" ARCH=mips oldconfig < /dev/null || true
           grep -E "^CONFIG_(VIDEO_DEV|VIDEO_V4L2|VIDEO_MEDIA|USB_VIDEO_CLASS)=" "$KCONF" || true
 
           # 2. Build kernel modules including UVC
-          make -C "$KDIR" ARCH=mips -j1 modules || true
+          make -C "$KDIR" ARCH=mips -j1 modules < /dev/null || true
 
           echo "=== Kernel module build locations ==="
           find "$KDIR" \( -name "videodev.ko" -o -name "uvcvideo.ko" -o -name "v4l2-common.ko" \) -exec ls -lh {} + || true
@@ -101,7 +101,7 @@ jobs:
           done
 
           # 4. Generate module dependency metadata for modprobe
-          KREL="$(make -s -C "$KDIR" ARCH=mips kernelrelease 2>/dev/null || true)"
+          KREL="$(make -s -C "$KDIR" ARCH=mips kernelrelease < /dev/null 2>/dev/null || true)"
           SYSMAP="$KDIR/System.map"
           for mod_root in $ROOTFS_MOD_DIRS; do
             base_dir="$(cd "$mod_root/../.." && pwd)"
@@ -115,7 +115,7 @@ jobs:
           done
 
           # 5. Build full r64z target image
-          yes "" | make -j1 "$TARGET"
+          make -j1 "$TARGET" < /dev/null
 
       - name: Package ZIP artifact
         run: |

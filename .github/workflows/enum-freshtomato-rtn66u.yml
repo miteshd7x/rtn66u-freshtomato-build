@@ -1,4 +1,4 @@
-name: Build FreshTomato RT-N66U (UVC)
+name: Testing FreshTomato RT-N66U (UVC)
 
 on:
   workflow_dispatch:

@@ -1,4 +1,4 @@
-name: Build FreshTomato RT-N66U (UVC r64z)
+name: Build FreshTomato RT-N66U (UVC r64z ZIP)
 
 on:
   workflow_dispatch:
@@ -18,15 +18,15 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential net-tools git autoconf autoconf-archive m4 bison flex g++ \
             libtool libltdl-dev gcc binutils patch bzip2 make gettext unzip zlib1g-dev libc6 gperf \
-            automake groff libncurses-dev gawk autopoint shtool autogen mtd-utils \
+            automake groff libncurses-dev gawk autopoint shtool autogen mtd-utils zip \
             gcc-multilib lib32stdc++6 lib32z1-dev pkg-config libssl-dev cpio bc rsync ca-certificates wget
 
       - name: Install compatible CMake (3.28.6)
         run: |
           sudo apt-get remove -y cmake cmake-data || true
           VER="3.28.6"
-          ARCH="\$(uname -m)"
-          wget -q "https://github.com/Kitware/CMake/releases/download/v\${VER}/cmake-${VER}-linux-${ARCH}.tar.gz" -O /tmp/cmake.tar.gz
+          ARCH="$(uname -m)"
+          wget -q "https://github.com/Kitware/CMake/releases/download/v${VER}/cmake-${VER}-linux-${ARCH}.tar.gz" -O /tmp/cmake.tar.gz
           sudo tar -xzf /tmp/cmake.tar.gz -C /usr/local --strip-components=1
           rm -f /tmp/cmake.tar.gz
           cmake --version
@@ -35,39 +35,40 @@ jobs:
         run: |
           git clone --depth 1 -b mips-RT-AC https://github.com/FreshTomato-Project/freshtomato-mips.git src
 
-      - name: Build r64z kernel modules and bundle UVC into rootfs
+      - name: Build r64z with UVC modules and depmod
         env:
           CMAKE_POLICY_VERSION_MINIMUM: "3.5"
           HOSTCFLAGS: "-Wno-error=incompatible-pointer-types -fgnu89-inline -Wno-error=return-mismatch"
         run: |
           set -euo pipefail
 
-          SRC_ROOT="\$PWD/src"
-          RT_DIR="\$SRC_ROOT/release/src-rt"
-          test -d "\$RT_DIR"
+          SRC_ROOT="$PWD/src"
+          RT_DIR="$SRC_ROOT/release/src-rt"
+          TARGET="r64z"
+          test -d "$RT_DIR"
 
           mkdir -p /tmp/hostbin
           cat <<'EOF' > /tmp/hostbin/gcc
           #!/usr/bin/env bash
-          exec /usr/bin/gcc -Wno-error=incompatible-pointer-types -fgnu89-inline -Wno-error=return-mismatch "\$@"
+          exec /usr/bin/gcc -Wno-error=incompatible-pointer-types -fgnu89-inline -Wno-error=return-mismatch "$@"
           EOF
           chmod +x /tmp/hostbin/gcc
 
-          export PATH="/tmp/hostbin:\$PATH"
+          export PATH="/tmp/hostbin:$PATH"
           for tc in $(find "$SRC_ROOT" -maxdepth 5 -type d -name "bin" 2>/dev/null | grep -E "brcm|mips|toolchain"); do
             export PATH="$tc:$PATH"
           done
 
-          cd "\$RT_DIR"
-          make help | grep -E "r64z|N66U" || true
+          cd "$RT_DIR"
+          make help | grep -E "^[[:space:]]*${TARGET}[[:space:]]" || true
 
           # 1. Seed initial configuration and kernel .config
-          yes "" | make -j1 r64z || true
+          yes "" | make -j1 "$TARGET" || true
 
           KCONF="$(find "$SRC_ROOT" -path "*linux-2.6/.config" 2>/dev/null | head -n 1)"
           KDIR="$(dirname "$KCONF")"
-          echo "Found kernel config: \$KCONF"
-          test -n "\$KCONF"
+          echo "Found kernel config: $KCONF"
+          test -n "$KCONF"
 
           for opt in \
             CONFIG_VIDEO_DEV \
@@ -75,64 +76,65 @@ jobs:
             CONFIG_VIDEO_MEDIA \
             CONFIG_USB_VIDEO_CLASS \
             CONFIG_USB_VIDEO_CLASS_INPUT_EVDEV; do
-            sed -i "/^${opt}[= ]/d; /^# ${opt} is not set/d" "\$KCONF"
+            sed -i "/^${opt}[= ]/d; /^# ${opt} is not set/d" "$KCONF"
             echo "${opt}=m" >> "$KCONF"
           done
 
-          yes "" | make -C "\$KDIR" ARCH=mips oldconfig || true
-          grep -E "^CONFIG_(VIDEO_DEV|VIDEO_V4L2|VIDEO_MEDIA|USB_VIDEO_CLASS)=" "\$KCONF" || true
+          yes "" | make -C "$KDIR" ARCH=mips oldconfig || true
+          grep -E "^CONFIG_(VIDEO_DEV|VIDEO_V4L2|VIDEO_MEDIA|USB_VIDEO_CLASS)=" "$KCONF" || true
 
-          # 2. Explicitly build kernel modules first so videodev.ko and uvcvideo.ko exist
-          make -C "\$KDIR" ARCH=mips -j1 modules || true
+          # 2. Build kernel modules including UVC
+          make -C "$KDIR" ARCH=mips -j1 modules || true
 
           echo "=== Kernel module build locations ==="
-          find "\$KDIR" \( -name "videodev.ko" -o -name "uvcvideo.ko" -o -name "v4l2-common.ko" \) -exec ls -lh {} + || true
+          find "$KDIR" \( -name "videodev.ko" -o -name "uvcvideo.ko" -o -name "v4l2-common.ko" \) -exec ls -lh {} + || true
 
           # 3. Stage built UVC modules into target/rootfs lib/modules/<release> trees
           ROOTFS_MOD_DIRS="$(find "$RT_DIR" -maxdepth 4 -type d -path "*/lib/modules/*" 2>/dev/null || true)"
-          echo "=== Candidate rootfs module directories ==="
-          echo "\$ROOTFS_MOD_DIRS"
-
           for ko in $(find "$KDIR" \( -name "videodev.ko" -o -name "uvcvideo.ko" -o -name "v4l2-common.ko" \) -size +0c 2>/dev/null); do
             rel_path="${ko#$KDIR/}"
-            for mod_root in \$ROOTFS_MOD_DIRS; do
-              dest_dir="\$mod_root/kernel/$(dirname "$rel_path")"
-              mkdir -p "\$dest_dir"
+            for mod_root in $ROOTFS_MOD_DIRS; do
+              dest_dir="$mod_root/kernel/$(dirname "$rel_path")"
+              mkdir -p "$dest_dir"
               cp -f "$ko" "$dest_dir/"
-              echo "Staged $ko ->$dest_dir/"
             done
           done
 
-          # 4. Run depmod on staged module trees using System.map and kernel release version
+          # 4. Generate module dependency metadata for modprobe
           KREL="$(make -s -C "$KDIR" ARCH=mips kernelrelease 2>/dev/null || true)"
-          SYSMAP="\$KDIR/System.map"
-          echo "Kernel release: ${KREL:-<unknown>}, System.map:$SYSMAP"
-
-          for mod_root in \$ROOTFS_MOD_DIRS; do
-            # mod_root is typically <something>/lib/modules/<kver>; base dir is two levels up
+          SYSMAP="$KDIR/System.map"
+          for mod_root in $ROOTFS_MOD_DIRS; do
             base_dir="$(cd "$mod_root/../.." && pwd)"
             kver_dir="$(basename "$mod_root")"
             ver_arg="${KREL:-$kver_dir}"
-            echo "Running depmod -b \$base_dir -F $SYSMAP$ver_arg"
-            if [ -f "\$SYSMAP" ]; then
-              depmod -b "\$base_dir" -F "$SYSMAP" "$ver_arg" || true
+            if [ -f "$SYSMAP" ]; then
+              depmod -b "$base_dir" -F "$SYSMAP" "$ver_arg" || true
             else
               depmod -b "$base_dir" "$ver_arg" || true
             fi
-            ls -la "\$mod_root"/modules.dep* 2>/dev/null || true
           done
 
-          # 5. Run full r64z target build to pack final .trx image
-          yes "" | make -j1 r64z
+          # 5. Build full r64z target image
+          yes "" | make -j1 "$TARGET"
 
-          echo "=== Verify UVC modules and depmod files in staging/image trees after build ==="
-          find "\$RT_DIR" -path "*image*" -o -path "*target*" 2>/dev/null | grep -E "videodev\.ko|uvcvideo\.ko|modules\.dep" || true
-
-      - name: Collect built firmware images and UVC modules
+      - name: Package ZIP artifact
         run: |
           set -euo pipefail
-          mkdir -p /tmp/artifacts
+          mkdir -p /tmp/stage /tmp/zip_out
 
-          find "\$GITHUB_WORKSPACE/src" -name "*.trx" -exec ls -lh {} + || true
-          find "\$GITHUB_WORKSPACE/src/release/src-rt/image" -maxdepth 1 -name "*.trx" -size +1M -exec cp -v {} /tmp/artifacts/ \;
-          find "\$GITHUB_WORKSPACE/src" \( -name "videodev.ko" -o -name "uvcvideo.ko" -o -name "v4l2-common.ko" \) -size +0c -exec cp -v
+          find "$GITHUB_WORKSPACE/src/release/src-rt/image" -maxdepth 1 -name "*.trx" -size +1M -exec cp -v {} /tmp/stage/ \;
+          find "$GITHUB_WORKSPACE/src" \( -name "videodev.ko" -o -name "uvcvideo.ko" -o -name "v4l2-common.ko" \) -size +0c -exec cp -v {} /tmp/stage/ \;
+
+          test -n "$(ls -A /tmp/stage 2>/dev/null)"
+          ZIP_NAME="freshtomato-RT-N66U-K26MIPSR2_RTN-USB-2026.5-AIO-64K-uvc.zip"
+          (cd /tmp/stage && zip -r "/tmp/zip_out/$ZIP_NAME" ./*)
+          ls -lh "/tmp/zip_out/$ZIP_NAME"
+          sha256sum "/tmp/zip_out/$ZIP_NAME"
+
+      - name: Upload ZIP artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: freshtomato-rtn66u-r64z-uvc-zip
+          path: /tmp/zip_out/*.zip
+          retention-days: 2
+          if-no-files-found: error
